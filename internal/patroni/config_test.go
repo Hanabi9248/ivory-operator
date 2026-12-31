@@ -156,6 +156,49 @@ watchdog:
 	})
 }
 
+func TestManagedParameterCase(t *testing.T) {
+	t.Parallel()
+
+	cluster := v1beta1.NewIvoryCluster()
+	cluster.Default()
+	params := ivory.NewParameters()
+	input := map[string]interface{}{
+		"JIT":           true,
+		"Wal_Level":     "replica",
+		"Custom.Option": 42,
+	}
+	config := map[string]interface{}{
+		"postgresql": map[string]interface{}{"parameters": input},
+	}
+	merged := func() map[string]interface{} {
+		result := DynamicConfiguration(cluster, config, ivory.HBAs{}, params)
+		return result["postgresql"].(map[string]interface{})["parameters"].(map[string]interface{})
+	}
+
+	actual := merged()
+	assert.Equal(t, actual["jit"], true)
+	assert.Equal(t, actual["wal_level"], "logical")
+	assert.Equal(t, actual["Custom.Option"], 42)
+	assert.Assert(t, actual["JIT"] == nil && actual["Wal_Level"] == nil)
+	assert.Assert(t, input["jit"] == nil && input["JIT"] == true)
+
+	// A dotted capital I is not the ASCII letter I in a parameter name.
+	delete(input, "JIT")
+	input["J\u0130T"] = true
+	actual = merged()
+	assert.Equal(t, actual["jit"], "off")
+	assert.Equal(t, actual["J\u0130T"], true)
+
+	params.Mandatory.Add("shared_preload_libraries", "pgaudit")
+	input["SHARED_PRELOAD_LIBRARIES"] = "auto_explain"
+	assert.Equal(t, merged()["shared_preload_libraries"], "pgaudit,auto_explain")
+
+	// An explicit lowercase setting takes precedence over other spellings.
+	input["JIT"] = true
+	input["jit"] = false
+	assert.Equal(t, merged()["jit"], false)
+}
+
 func TestDynamicConfiguration(t *testing.T) {
 	t.Parallel()
 

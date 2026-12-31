@@ -19,8 +19,10 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"unicode"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/util/sets"
 	"sigs.k8s.io/yaml"
 
 	ivory "github.com/ivorysql/ivory-operator/internal/ivory"
@@ -221,8 +223,18 @@ func DynamicConfiguration(
 		}
 	}
 	if section, ok := postgresql["parameters"].(map[string]interface{}); ok {
-		for k, v := range section {
-			parameters[k] = v
+		// PostgreSQL's guc_name_compare only folds ASCII. Do not turn a
+		// non-ASCII key into an operator setting via Unicode lowercasing.
+		nonASCII := func(r rune) bool { return r > unicode.MaxASCII }
+		// Sorted keys put the lowercase spelling last when multiple spellings exist.
+		for _, key := range sets.StringKeySet(section).List() {
+			name := key
+			if strings.IndexFunc(key, nonASCII) == -1 &&
+				((pgParameters.Default != nil && pgParameters.Default.Has(key)) ||
+					(pgParameters.Mandatory != nil && pgParameters.Mandatory.Has(key))) {
+				name = strings.ToLower(key)
+			}
+			parameters[name] = section[key]
 		}
 	}
 	// Override the above with mandatory parameters.
